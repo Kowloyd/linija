@@ -15,7 +15,7 @@ jobs:
             os: windows-latest
             formats: "VST3 Standalone"
           - name: macOS-AppleSilicon
-            os: macos-14          # arm64 (M chip) runner
+            os: macos-latest      # arm64 (Apple Silicon) runner
             formats: "VST3 AU Standalone"
           - name: Linux
             os: ubuntu-22.04
