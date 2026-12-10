@@ -1,0 +1,64 @@
+name: Build _LINIJA_
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            formats: "VST3 Standalone"
+          - name: macOS-AppleSilicon
+            os: macos-14          # arm64 (M chip) runner
+            formats: "VST3 AU Standalone"
+          - name: Linux
+            os: ubuntu-22.04
+            formats: "VST3 Standalone"
+
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxext-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev \
+            libgl1-mesa-dev libjack-jackd2-dev
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Ad-hoc sign (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for b in build/LINIJA_artefacts/Release/VST3/*.vst3 build/LINIJA_artefacts/Release/AU/*.component build/LINIJA_artefacts/Release/Standalone/*.app; do
+            codesign --force --deep --sign - "$b"
+          done
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          for f in ${{ matrix.formats }}; do
+            cp -R "build/LINIJA_artefacts/Release/$f" "dist/$f"
+          done
+          cp README.md dist/
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: LINIJA-${{ matrix.name }}
+          path: dist
