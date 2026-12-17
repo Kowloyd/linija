@@ -1,83 +1,80 @@
-# _LINIJA_  by fiftyONE3
+# _LINIJA_ — Digital delay | Pitch and frequency shifter
 
-Delay plugin (VST3 / AU / Standalone) inspirisan pedalom Red Panda Raster:
-stereo delay sa **pitch shifterom** i **frequency/phase shifterom u feedback petlji**.
+**fiftyONE³** · VST3 / AU / Standalone · Windows, macOS (Apple Silicon + Intel), Linux
+
+![LINIJA](docs/LINIJA_GUI.png)
+
+Stereo delay sa **pitch shifterom** i **frequency shifterom u feedback petlji** (inspirisan pedalom Red Panda Raster),
+sa LO/HI CUT filterima, MONO/STEREO radom, sinhronizacijom sa tempom DAW-a, MIDI learn-om i preset sistemom.
 
 ## Kontrole
 
-| Knob | Funkcija |
+**DELAY**
+| Kontrola | Funkcija |
 |---|---|
-| TIME | 10 ms – 3.2 s (reverse do 1.6 s). Promjena vremena klizi kao traka |
-| FEEDBACK | 0–115 %. Oko 100 % (≈ 3 sata) ponavljanja su beskonačna, iznad toga ide u haos i samooscilaciju (meka saturacija drži nivo pod kontrolom) |
-| TONE | od tamnih „analognih“ ponavljanja do digitalne jasnoće, na vrhu malo naglašen attack |
-| MIX | 50 % = puni dry + puni wet |
-| PITCH | ±12 polutonova, u koracima |
-| DETUNE | ±50 centi – mikro pomaci, chorus ponavljanja |
-| SHIFT | frequency shifter, centar = OFF. Malo = barber-pole flanger, puno = ring mod / razbijena ponavljanja (0.1–1000 Hz, lijevo = dolje, desno = gore) |
-| WIDTH | pomak desnog kanala ±50 ms (Haas efekat) |
-| RATE / DEPTH / PHASE | modulacija: brzina, dubina, fazni pomak L/R (0–180°) |
-| LEVEL | izlazni nivo −24 … +6 dB |
-
-| Prekidač | Opcije |
-|---|---|
-| DIRECTION | FWD / REV (reverse delay) |
-| SHIFT MODE | ONCE (svako ponavljanje pomjereno jednom) / CONT (kontinuirano, spirale) |
-| ROUTING | STEREO / PING (ping-pong) / SERIES (lijevi delay ulazi u desni) |
-| PITCH L/R | SAME / OPPOSITE (desni suprotno) / HALF (desni pola) – važi i za SHIFT |
-| MIDI PITCH | ON = MIDI note sviraju PITCH (nota 60 = 0, ±12 polutonova) – arpeggio sa klavijature |
-| MOD WAVE | SINE, TRI, SAW UP, SAW DN, SQUARE, RANDOM, SMOOTH (random), ENV, INV ENV |
-| MOD TARGET | TIME (wow/flutter, chorus) / PITCH (RANDOM = skokovi po polutonovima) / LEVEL (tremolo) |
-| SYNC | ON = TIME prati tempo DAW-a po DIVISION, LFO se zaključava na takt |
+| TIME | 10 ms – 3.2 s (REV do 1.6 s); promjena klizi kao traka |
+| FEEDBACK | 0–115 %; ~100 % = beskonačna ponavljanja, iznad = samooscilacija (meka granica, bez klipovanja) |
+| MIX | 50 % = pun dry + pun wet |
+| TONE | tamna analogna ponavljanja → digitalna jasnoća |
+| LO CUT | 20 Hz (OFF) – 1 kHz, 12 dB/okt, samo na delay signalu |
+| HI CUT | 1 kHz – 20 kHz (OFF), 12 dB/okt, bez rezonance, samo na delay signalu |
+| DIRECTION | FWD / REV |
+| SYNC | ON = TIME prati tempo DAW-a |
 | DIVISION | 1/32 … 1/1, triole (T) i punktirane (D) |
+| ROUTING | STEREO / PING (ping-pong) / SERIES |
 
-**TAP** – tap tempo (isključuje SYNC). **BYPASS** – bypass sa „trails“ (ponavljanja izumiru prirodno). LED svijetli kad je efekat uključen.
+**PITCH / FREQUENCY SHIFT**
+| Kontrola | Funkcija |
+|---|---|
+| PITCH | ±12 polutonova |
+| DETUNE | ±50 centi |
+| SHIFT | frequency shifter, centar = OFF; lijevo dolje / desno gore, 0.1–1000 Hz |
+| WIDTH | pomak desnog kanala ±50 ms |
+| SHIFT MODE | ONCE (svako ponavljanje pomjereno jednom) / CONT (kumulativne spirale) |
+| PITCH L/R | SAME / OPPOSITE / HALF (važi i za SHIFT) |
+| MIDI PITCH | ON = MIDI note sviraju PITCH (nota 60 = 0) |
+
+**MODULATION** — RATE, DEPTH, PHASE (L/R), MOD WAVE (SINE, TRI, SAW UP/DN, SQUARE, RANDOM, SMOOTH, ENV, INV ENV),
+MOD TARGET (TIME / PITCH / LEVEL)
+
+**OUTPUT** — LEVEL (−24…+6 dB), MONO/STEREO · **TAP** (LED trepće u ritmu delaya) · **BYPASS** (sa "trails")
+
+## Preseti
+- 20 fabričkih (zaštićeni od prepisivanja) + neograničeno korisničkih.
+- Display: klik = lista (FACTORY / USER), točkić miša ili ◀ ▶ = listanje, `*` = izmijenjen preset.
+- **SAVE** snima korisnički preset (kod fabričkog otvara *Save As*). **MENU**: Save, Save As, Rename, Delete, Load preset file, Open preset folder.
+- Fajlovi: `Documents/fiftyONE3/LINIJA Presets/*.linija` (XML, mogu se dijeliti).
 
 ## MIDI
-- **MIDI Learn:** desni klik na bilo koji knob, prekidač, TAP ili BYPASS → *MIDI Learn* → pomjeri kontroler. Dodijeljeni CC se ispisuje pored kontrole. *Clear* briše dodjelu. Mapiranje se snima sa projektom.
-- **Program Change 0–9** bira fabričke presete (10 komada, vidljivi i u DAW listi preseta).
-- **Note On** (uz MIDI PITCH = ON) postavlja pitch.
-- CC dodijeljen TAP-u radi tap tempo (vrijednost ≥ 64).
-- U DAW-u pošalji MIDI na plugin (u Abletonu: MIDI track → *MIDI To* → _LINIJA_; u Reaperu: MIDI send na track sa pluginom).
+- **MIDI LEARN**: uključi dugme → klikni kontrolu → pomjeri MIDI kontroler. Dodjela se ispisuje (npr. `CC 20`).
+  Desni klik na kontrolu: learn / zamijeni / ukloni dodjelu. Desni klik na MIDI LEARN: obriši sve.
+- Svi parametri, TAP i PRESET (CC bira fabrički preset) mogu dobiti CC. Mapiranje se snima sa projektom.
+- **MIDI IN**: CC, Program Change (bira preset), Note On (uz MIDI PITCH).
+- **MIDI OUT**: MIDI THRU (prosljeđivanje ulaza) i CC OUT (pomjeren parametar → CC nazad na kontroler, promjena preseta → Program Change).
+- Ableton: MIDI track → *MIDI To* → _LINIJA_. Reaper: MIDI send na track sa pluginom. Logic: AU MIDI-controlled effect.
+
+## Zoom
+ZOOM 50 / 75 / 100 / 125 / 150 % ili povlačenje donjeg desnog ugla (proporcije zaključane). Zoom se pamti sa projektom.
 
 ## Preuzimanje gotovog plugina
+GitHub → **Actions** → zadnji *Build _LINIJA_* → **Artifacts**: `LINIJA-Windows`, `LINIJA-macOS-AppleSilicon` / `LINIJA-macOS-Intel`
+(isti univerzalni binary), `LINIJA-Linux`.
 
-Na svaki push GitHub sam napravi plugin za sve tri platforme:
-**Actions → zadnji "Build _LINIJA_" → Artifacts** (dole na stranici):
-
-| Fajl | Sadrži |
+| | Instalacija |
 |---|---|
-| `LINIJA-Windows` | VST3 + Standalone (.exe) |
-| `LINIJA-macOS-AppleSilicon` | VST3 + AU + Standalone (.app), za M1/M2/M3/M4 |
-| `LINIJA-Linux` | VST3 + Standalone |
+| Windows | `_LINIJA_.vst3` → `C:\Program Files\Common Files\VST3` |
+| macOS | `_LINIJA_.vst3` → `~/Library/Audio/Plug-Ins/VST3`, `_LINIJA_.component` → `~/Library/Audio/Plug-Ins/Components`, zatim jednom: `xattr -cr ~/Library/Audio/Plug-Ins/VST3/_LINIJA_.vst3 ~/Library/Audio/Plug-Ins/Components/_LINIJA_.component` |
+| Linux | `_LINIJA_.vst3` → `~/.vst3` |
 
-## Instalacija
-
-**Windows:** kopiraj `_LINIJA_.vst3` u `C:\Program Files\Common Files\VST3`
-
-**macOS:** kopiraj `_LINIJA_.vst3` u `~/Library/Audio/Plug-Ins/VST3`, a `_LINIJA_.component` u
-`~/Library/Audio/Plug-Ins/Components`. Plugin nije potpisan Apple sertifikatom, pa jednom u Terminalu pokreni:
+## Build
+CMake ≥ 3.22 i Visual Studio 2022 / Xcode / GCC-Clang. JUCE 8.0.4 se preuzima automatski.
 ```bash
-xattr -cr ~/Library/Audio/Plug-Ins/VST3/_LINIJA_.vst3 ~/Library/Audio/Plug-Ins/Components/_LINIJA_.component
-```
-(Logic Pro: ako se ne pojavi, restartuj Logic ili pokreni `killall -9 AudioComponentRegistrar`.)
-
-**Linux:** kopiraj `_LINIJA_.vst3` u `~/.vst3` (radi u Reaperu, Bitwigu, Ardouru, Carli).
-
-## Build na svom računaru
-
-Treba: CMake 3.22+ i Visual Studio 2022 (Windows), Xcode (macOS) ili GCC/Clang (Linux). JUCE se preuzima automatski.
-
-```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake -B build -DCMAKE_BUILD_TYPE=Release            # dodaj -DLINIJA_BUILD_TESTS=ON za testove
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure  # ako su testovi uključeni
 ```
-Rezultat je u `build/LINIJA_artefacts/Release/`.
-Na Linuxu prvo instaliraj: `sudo apt install libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype6-dev libfontconfig1-dev`
+Linux paketi: `sudo apt install libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev`
 
-## Tehnički
-- Hermite interpolacija čitanja, glatki parametri (bez klikova/zipper šuma), DC blok i meka saturacija u petlji.
-- Pitch shifter i shifter se ne računaju kad su isključeni → ispod 0.5 % jednog CPU jezgra, ~2–8 MB RAM-a (zavisno od sample rate-a).
-- GUI se može skalirati (vuci donji desni ugao).
-- Font: Montserrat ExtraBold (SIL Open Font License, `Resources/OFL.txt`).
+Tehnički detalji, rezultati testova i otvorena pitanja: [docs/TECHNICAL_REPORT.md](docs/TECHNICAL_REPORT.md).
 
-*_LINIJA_ je nezavisna emulacija; nije povezana sa Red Panda LLC.*
+Font: Montserrat (SIL Open Font License, `Resources/OFL.txt`). _LINIJA_ je nezavisna emulacija i nije povezana sa Red Panda LLC.

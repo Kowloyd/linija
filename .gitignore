@@ -1,5 +1,7 @@
 build/
+JUCE
 JUCE/
 .DS_Store
 *.user
 .vs/
+.idea/

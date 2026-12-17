@@ -14,15 +14,23 @@ jobs:
           - name: Windows
             os: windows-latest
             formats: "VST3 Standalone"
-          - name: macOS-AppleSilicon
-            os: macos-latest      # arm64 (Apple Silicon) runner
+            pluginval: pluginval_Windows.zip
+          - name: macOS-AppleSilicon        # native arm64 runner (the binary is universal: arm64 + x86_64)
+            os: macos-latest
             formats: "VST3 AU Standalone"
+            pluginval: pluginval_macOS.zip
+          - name: macOS-Intel               # same universal binary, validated on an Intel runner (used when arm64 runners are busy)
+            os: macos-15-intel
+            formats: "VST3 AU Standalone"
+            pluginval: pluginval_macOS.zip
           - name: Linux
             os: ubuntu-22.04
             formats: "VST3 Standalone"
+            pluginval: pluginval_Linux.zip
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v4
@@ -31,22 +39,65 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libxext-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev \
-            libgl1-mesa-dev libjack-jackd2-dev
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxext-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev libjack-jackd2-dev xvfb gdb
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DLINIJA_BUILD_TESTS=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel 4
 
-      - name: Ad-hoc sign (macOS)
+      - name: Tests (DSP audit + integration)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --test-dir build -C Release --output-on-failure
+          else
+            ctest --test-dir build -C Release --output-on-failure
+          fi
+
+      - name: Ad-hoc code signing (macOS)
         if: runner.os == 'macOS'
         run: |
           for b in build/LINIJA_artefacts/Release/VST3/*.vst3 build/LINIJA_artefacts/Release/AU/*.component build/LINIJA_artefacts/Release/Standalone/*.app; do
             codesign --force --deep --sign - "$b"
           done
+
+      - name: AU validation (auval, as used by Logic Pro)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/LINIJA_artefacts/Release/AU/*.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 2
+          auval -a | grep -i Lnja || true
+          auval -strict -v aumf Lnja F513
+
+      - name: Download pluginval
+        shell: bash
+        run: |
+          curl -sSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}"
+          mkdir -p pv && cd pv && cmake -E tar xf ../pv.zip
+          ls -la
+
+      - name: pluginval (VST3, strictness 8)
+        shell: bash
+        run: |
+          VST3=$(ls -d build/LINIJA_artefacts/Release/VST3/*.vst3)
+          ARGS="--strictness-level 8 --output-dir pv-log --validate $VST3"
+          case "$RUNNER_OS" in
+            Windows) ./pv/pluginval.exe $ARGS ;;
+            macOS)   ./pv/pluginval.app/Contents/MacOS/pluginval $ARGS ;;
+            Linux)   chmod +x ./pv/pluginval && xvfb-run -a ./pv/pluginval $ARGS ;;
+          esac
+
+      - name: Diagnostics - in-process pluginval under gdb (Linux)
+        if: always() && runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          VST3=$(ls -d build/LINIJA_artefacts/Release/VST3/*.vst3)
+          xvfb-run -a gdb -batch -ex run -ex "thread apply all bt 25" --args ./pv/pluginval --strictness-level 8 --validate-in-process --validate "$VST3" 2>&1 | tail -150
 
       - name: Package
         shell: bash
@@ -57,8 +108,16 @@ jobs:
           done
           cp README.md dist/
 
-      - name: Upload
+      - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
           name: LINIJA-${{ matrix.name }}
           path: dist
+
+      - name: Upload validation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-logs-${{ matrix.name }}
+          path: pv-log
+          if-no-files-found: ignore
