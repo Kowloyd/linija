@@ -34,6 +34,12 @@ static void check (bool ok, const String& name, const String& detail = {})
 }
 static bool runSection (int n) { auto* o = std::getenv ("ONLY"); return o == nullptr || String (o).contains (String (n)); }
 static void pump (int ms = 80) { MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+// waits (max 2 s) until the message thread has applied something - robust on slow CI machines
+static bool waitFor (std::function<bool()> cond, int maxMs = 2000)
+{
+    for (int t = 0; t < maxMs; t += 20) { if (cond()) return true; pump (20); }
+    return cond();
+}
 
 struct FakePlayHead : AudioPlayHead
 {
@@ -153,7 +159,7 @@ int main()
         MidiBuffer note; note.addEvent (MidiMessage::noteOn (1, 67, 0.9f), 0);
         const auto ra = render (*a, 48000, 256, 1.5, &note), rb = render (*b, 48000, 256, 1.5, &note);
         check (diffRms (ra, rb) > 1e-3, "parameter 'midipitch' + note-on changes the pitch", "rms difference " + String (diffRms (ra, rb), 4));
-        pump (60);
+        waitFor ([&] { return std::abs (P (*b, "pitch")->convertFrom0to1 (P (*b, "pitch")->getValue()) - 7.0f) < 0.01f; });
         check (std::abs (P (*b, "pitch")->convertFrom0to1 (P (*b, "pitch")->getValue()) - 7.0f) < 0.01f, "note G4 (67) sets PITCH to +7 st (host-visible)");
     }
 
@@ -274,12 +280,15 @@ int main()
         auto cc = [] (int n, int v) { MidiBuffer m; m.addEvent (MidiMessage::controllerEvent (1, n, v), 0); return m; };
         const int locut = ids::all.indexOf ("locut"), stereo = ids::all.indexOf ("stereomode");
 
-        p->startLearn (locut); send (cc (21, 127)); pump();
+        p->startLearn (locut); send (cc (21, 127));
+        waitFor ([&] { return P (*p, "locut")->getValue() > 0.99f; });
         check (p->getCCFor (locut) == 21, "learn: next CC (21) assigned to LO CUT");
         check (std::abs (P (*p, "locut")->getValue() - 1.0f) < 1e-4, "CC 21 = 127 moves LO CUT to max", P (*p, "locut")->getCurrentValueAsText());
-        p->startLearn (locut); send (cc (22, 0)); pump();
+        p->startLearn (locut); send (cc (22, 0));
+        waitFor ([&] { return P (*p, "locut")->getValue() < 0.01f; });
         check (p->getCCFor (locut) == 22, "replace: LO CUT re-learned to CC 22 (CC 21 released)", "CC21 target " + String (p->getCCFor (locut) == 21 ? "still set" : "free"));
-        p->startLearn (stereo); send (cc (23, 0)); pump();
+        p->startLearn (stereo); send (cc (23, 0));
+        waitFor ([&] { return P (*p, "stereomode")->getValue() < 0.5f; });
         check (P (*p, "stereomode")->getValue() < 0.5f, "switch via CC: MONO/STEREO -> MONO with CC 23 = 0");
         p->startLearn (LinijaProcessor::kTapTarget); send (cc (64, 127));
         check (p->getCCFor (LinijaProcessor::kTapTarget) == 64, "TAP can be learned (CC 64)");
@@ -296,7 +305,8 @@ int main()
         setP (*p, "midithru", 0); out = send (note);
         check (out.getNumEvents() == 0, "MIDI THRU OFF: nothing passed");
 
-        MidiBuffer pc; pc.addEvent (MidiMessage::programChange (1, 9), 0); send (pc); pump();
+        MidiBuffer pc; pc.addEvent (MidiMessage::programChange (1, 9), 0); send (pc);
+        waitFor ([&] { return p->getPresetIndex() == 9; });
         check (p->getPresetIndex() == 9 && p->getPresetName() == "10 Haos", "Program Change 9 in -> preset '10 Haos'", p->getPresetName());
 
         p->clearMapping (stereo);
@@ -312,7 +322,7 @@ int main()
             for (auto* prm : params) prm->setValueNotifyingHost (rng.nextFloat());
             p->setStateInformation (st.getData(), (int) st.getSize());
             int wrong = 0; String which;
-            for (size_t i = 0; i < params.size(); ++i) if (std::abs (params[(int) i]->getValue() - saved[i]) > 0.1f) { ++wrong; which << params[(int) i]->getName (20) << " "; }
+            for (size_t i = 0; i < (size_t) params.size(); ++i) if (std::abs (params[(int) i]->getValue() - saved[i]) > 0.1f) { ++wrong; which << params[(int) i]->getName (20) << " "; }
             check (wrong == 0, "state restore is exact for all parameters (pluginval check)", which);
         }
 
@@ -465,10 +475,12 @@ int main()
 
         // automation / preset load -> GUI follows (host thread writes, GUI updates asynchronously)
         Thread::launch ([&] { setP (*p, "feedback", 1.0f); setP (*p, "locut", 400); });
-        Thread::sleep (30); pump (120);
+        waitFor ([&] { return std::abs (v.knobs[1]->slider.getValue() - 1.0) < 0.002; });
         auto* fbKnob = v.knobs[1];
         check (std::abs (fbKnob->slider.getValue() - 1.0) < 0.002, "automation from another thread updates the FEEDBACK knob", String (fbKnob->slider.getValue(), 3));
-        p->loadPreset (5); pump (120);
+        p->loadPreset (5);
+        waitFor ([&] { auto* prm = p->apvts.getParameter ("time"); return std::abs (v.knobs[0]->slider.getValue() - prm->convertFrom0to1 (prm->getValue())) < 1e-3; });
+        pump (100);
         bool guiMatches = true;
         for (auto* kk : v.knobs) { auto* prm = p->apvts.getParameter (ids::all[kk->target]); guiMatches &= std::abs (kk->slider.getValue() - prm->convertFrom0to1 (prm->getValue())) < 1e-3; }
         for (auto* t : v.toggles) guiMatches &= t->isOn() == (p->apvts.getParameter (ids::all[t->target])->getValue() > 0.5f);
@@ -482,7 +494,7 @@ int main()
           lc->slider.mouseDown (MouseEvent (src, c, ModifierKeys (ModifierKeys::leftButtonModifier), 1.0f, 0, 0, 0, 0, &lc->slider, &lc->slider, t0, c, t0, 1, false));
           check (p->getLearnTarget() == ids::all.indexOf ("locut") && p->apvts.getParameter ("locut")->getValue() == before, "learn mode: click selects LO CUT without moving it"); }
         { AudioBuffer<float> buf (2, 128); buf.clear(); MidiBuffer mb; mb.addEvent (MidiMessage::controllerEvent (1, 74, 100), 0); p->processBlock (buf, mb); }
-        pump (150);
+        waitFor ([&] { return lc->cc == "CC 74"; });
         check (p->getCCFor (ids::all.indexOf ("locut")) == 74 && lc->cc == "CC 74", "CC 74 assigned, knob shows 'CC 74'", lc->cc);
         ed.toggleLearnMode();
         check (! ed.isLearnMode(), "MIDI LEARN button toggles learn mode off");
