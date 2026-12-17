@@ -1,7 +1,8 @@
 #pragma once
 // _LINIJA_  -  DSP engine
 // Stereo delay with pitch shifter + frequency/phase shifter inside the feedback loop,
-// tone filter, reverse mode, routing (stereo / ping-pong / series) and modulation.
+// tone filter, LO CUT / HI CUT, reverse mode, routing (stereo / ping-pong / series),
+// mono / stereo processing and modulation.
 // All memory is allocated in prepare(); the audio callback never allocates.
 
 #include <vector>
@@ -109,7 +110,7 @@ struct FreqShifter
         inline float process (float x) { const float y = a * (x + y2) - x2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; } };
 
     AP A[4], B[4];
-    float bDelay = 0.0f;
+    float aDelay = 0.0f;   // the one-sample delay belongs to the A (in-phase) chain -> 90 deg +-0.7 deg, 20 Hz..20 kHz
     double c = 1.0, s = 0.0, rc = 1.0, rs = 0.0;
     double sr = 48000.0;
     OnePole amt;
@@ -120,11 +121,11 @@ struct FreqShifter
         static const float ka[4] = { 0.6923878f, 0.9360654322959f, 0.9882295226860f, 0.9987488452737f };
         static const float kb[4] = { 0.4021921162426f, 0.8561710882420f, 0.9722909545651f, 0.9952884791278f };
         for (int i = 0; i < 4; ++i) { A[i] = {}; B[i] = {}; A[i].a = ka[i] * ka[i]; B[i].a = kb[i] * kb[i]; }
-        bDelay = 0.0f; c = 1.0; s = 0.0;
+        aDelay = 0.0f; c = 1.0; s = 0.0;
         amt.setTime (0.02f, sr); amt.reset (0.0f);
         setFreq (0.0f);
     }
-    void clear() { for (auto& f : A) { f.x1 = f.x2 = f.y1 = f.y2 = 0; } for (auto& f : B) { f.x1 = f.x2 = f.y1 = f.y2 = 0; } bDelay = 0; }
+    void clear() { for (auto& f : A) { f.x1 = f.x2 = f.y1 = f.y2 = 0; } for (auto& f : B) { f.x1 = f.x2 = f.y1 = f.y2 = 0; } aDelay = 0; }
 
     float hz = 0.0f;
     void setFreq (float newHz)   // call once per block
@@ -144,11 +145,11 @@ struct FreqShifter
         float re = x, im = x;
         for (auto& f : A) re = f.process (re);
         for (auto& f : B) im = f.process (im);
-        const float imd = bDelay; bDelay = im;
+        const float red = aDelay; aDelay = re;
 
         const double nc = c * rc - s * rs;
         s = c * rs + s * rc; c = nc;
-        const float y = re * (float) c + imd * (float) s;
+        const float y = red * (float) c + im * (float) s;
         return x + a * (y - x);
     }
 };
@@ -175,6 +176,57 @@ struct Tone
     }
 };
 
+// 2nd-order Butterworth (Q = 0.7071, no resonance peak), TDF-II. Used for LO CUT / HI CUT.
+struct Biquad
+{
+    float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+    void setLowPass (float fc, double sr)
+    {
+        const float w = kTwoPi * clampf (fc, 10.0f, 0.49f * (float) sr) / (float) sr;
+        const float cw = std::cos (w), al = std::sin (w) * 0.70710678f;
+        const float n = 1.0f / (1.0f + al);
+        b0 = (1.0f - cw) * 0.5f * n; b1 = (1.0f - cw) * n; b2 = b0;
+        a1 = -2.0f * cw * n; a2 = (1.0f - al) * n;
+    }
+    void setHighPass (float fc, double sr)
+    {
+        const float w = kTwoPi * clampf (fc, 10.0f, 0.49f * (float) sr) / (float) sr;
+        const float cw = std::cos (w), al = std::sin (w) * 0.70710678f;
+        const float n = 1.0f / (1.0f + al);
+        b0 = (1.0f + cw) * 0.5f * n; b1 = -(1.0f + cw) * n; b2 = b0;
+        a1 = -2.0f * cw * n; a2 = (1.0f - al) * n;
+    }
+    void clear() { z1 = z2 = 0; }
+    inline float process (float x)
+    {
+        const float y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return y;
+    }
+};
+
+// LO CUT + HI CUT pair with log-domain smoothing and coefficient update every 16 samples (no zipper noise)
+struct CutFilters
+{
+    Biquad hp, lp;
+    bool hpOn = false, lpOn = false;
+    void clear() { hp.clear(); lp.clear(); }
+    void set (float loHz, float hiHz, double sr)
+    {
+        hpOn = loHz > 20.5f;
+        lpOn = hiHz < 19900.0f && hiHz < 0.45f * (float) sr;
+        if (hpOn) hp.setHighPass (loHz, sr);
+        if (lpOn) lp.setLowPass (hiHz, sr);
+    }
+    inline float process (float x)
+    {
+        if (hpOn) x = hp.process (x);
+        if (lpOn) x = lp.process (x);
+        return x;
+    }
+};
+
 struct DCBlock
 {
     float x1 = 0, y1 = 0, R = 0.999f;
@@ -188,7 +240,9 @@ struct Params
     float timeMs = 400, feedback = 0.4f, tone = 0.6f, mix = 0.4f;
     float semis = 0, cents = 0, shift = 0, offsetMs = 0;
     float modRateHz = 1, modDepth = 0, modPhase = 0, outGain = 1;
+    float loCutHz = 20.0f, hiCutHz = 20000.0f;   // 20 Hz / 20 kHz = off
     bool  reverse = false, continuous = true, bypass = false;
+    bool  mono = false;    // true = mono processing (L = R), false = stereo
     int   routing = 0;     // 0 stereo, 1 ping-pong, 2 series
     int   pitchStereo = 0; // 0 same, 1 opposite, 2 half
     int   wave = 0;        // 0 sine 1 tri 2 saw up 3 saw down 4 square 5 random 6 smooth random 7 env 8 inv env
@@ -216,7 +270,10 @@ public:
             ch.rndPrev = ch.rndNext = 0; ch.lastPh = 0;
         }
         fbS.setTime (0.03f, sr); mixS.setTime (0.03f, sr); outS.setTime (0.03f, sr);
-        bypS.setTime (0.015f, sr); dirS.setTime (0.03f, sr);
+        bypS.setTime (0.015f, sr); dirS.setTime (0.03f, sr); monoS.setTime (0.02f, sr);
+        loS.setTime (0.03f, sr); hiS.setTime (0.03f, sr);
+        for (auto& ch : chans) { ch.cutA.clear(); ch.cutB.clear(); }
+        lastLo = lastHi = -1.0f;
         firstBlock = true;
         envAtt = std::exp (-1.0f / (0.004f * (float) sr));
         envRel = std::exp (-1.0f / (0.180f * (float) sr));
@@ -224,7 +281,7 @@ public:
 
     void reset()
     {
-        for (auto& ch : chans) { ch.ring.clear(); ch.pitch.clear(); ch.fshift.clear(); ch.toneA.clear(); ch.toneB.clear(); ch.fb = 0; }
+        for (auto& ch : chans) { ch.ring.clear(); ch.pitch.clear(); ch.fshift.clear(); ch.toneA.clear(); ch.toneB.clear(); ch.cutA.clear(); ch.cutB.clear(); ch.fb = 0; }
     }
 
     // lfoPhaseSync >= 0 forces the LFO phase (host-tempo sync)
@@ -235,6 +292,8 @@ public:
             for (int c = 0; c < 2; ++c) chans[c].time.reset (timeSamples (p, c));
             fbS.reset (p.feedback); mixS.reset (p.mix); outS.reset (p.outGain);
             bypS.reset (p.bypass ? 1.0f : 0.0f); dirS.reset (p.reverse ? 1.0f : 0.0f);
+            monoS.reset (p.mono ? 1.0f : 0.0f);
+            loS.reset (std::log (p.loCutHz)); hiS.reset (std::log (p.hiCutHz));
             firstBlock = false;
         }
 
@@ -246,22 +305,40 @@ public:
         float hz = 0.0f;
         const float as = std::fabs (p.shift);
         if (as > 0.02f) hz = std::copysign (0.1f * std::pow (10000.0f, (as - 0.02f) / 0.98f), p.shift); // 0.1 .. 1000 Hz
-        const float hzR = p.pitchStereo == 1 ? -hz : (p.pitchStereo == 2 ? hz * 0.5f : hz);
+        const int   pst = p.mono ? 0 : p.pitchStereo;               // mono: both channels identical
+        const float hzR = pst == 1 ? -hz : (pst == 2 ? hz * 0.5f : hz);
         chans[0].fshift.setFreq (hz);
         chans[1].fshift.setFreq (hzR);
 
         const float baseSemi  = p.semis + p.cents * 0.01f;
-        const float semiR     = p.pitchStereo == 1 ? -baseSemi : (p.pitchStereo == 2 ? baseSemi * 0.5f : baseSemi);
+        const float semiR     = pst == 1 ? -baseSemi : (pst == 2 ? baseSemi * 0.5f : baseSemi);
+        const float modPhase  = p.mono ? 0.0f : p.modPhase;
+        const int   routing   = p.mono ? 0 : p.routing;
         const float tgt[2]    = { timeSamples (p, 0), timeSamples (p, 1) };
         const float lfoInc    = p.modRateHz / (float) sr;
         if (lfoPhaseSync >= 0.0f) lfoPhase = lfoPhaseSync;
         const bool  usesLfo   = p.modDepth > 0.0005f;
         const float timeModSamples = 0.020f * (float) sr;
+        const float pitchLatency   = pitchLatencySamples();
+        const float loTarget = std::log (clampf (p.loCutHz, 20.0f, 20000.0f));
+        const float hiTarget = std::log (clampf (p.hiCutHz, 20.0f, 20000.0f));
 
         for (int i = 0; i < n; ++i)
         {
-            const float inL = L[i], inR = R[i];
-            const float inM = 0.5f * (inL + inR);
+            float mono = monoS.next (p.mono ? 1.0f : 0.0f);
+            if (mono > 0.9999f) mono = 1.0f; else if (mono < 1.0e-4f) mono = 0.0f;   // settle exactly -> true mono
+            const float inM = 0.5f * (L[i] + R[i]);
+            const float inL = L[i] + mono * (inM - L[i]);      // mono: both inputs = (L+R)/2
+            const float inR = R[i] + mono * (inM - R[i]);
+
+            // LO CUT / HI CUT coefficients: smoothed, refreshed every 16 samples
+            const float lo = loS.next (loTarget), hi = hiS.next (hiTarget);
+            if ((i & 15) == 0 && (std::fabs (lo - lastLo) > 1.0e-5f || std::fabs (hi - lastHi) > 1.0e-5f))
+            {
+                lastLo = lo; lastHi = hi;
+                const float loHz = std::exp (lo), hiHz = std::exp (hi);
+                for (auto& ch : chans) { ch.cutA.set (loHz, hiHz, sr); ch.cutB.set (loHz, hiHz, sr); }
+            }
 
             // envelope follower
             const float ax = std::fabs (inM);
@@ -280,9 +357,11 @@ public:
             for (int c = 0; c < 2; ++c)
             {
                 auto& ch = chans[c];
-                const float m = usesLfo ? ch.modSmooth.next (modValue (ch, c, p)) * p.modDepth : 0.0f;
+                const float m = usesLfo ? ch.modSmooth.next (modValue (ch, c, p, modPhase)) * p.modDepth : 0.0f;
 
                 float d = ch.time.next (tgt[c]);
+                // continuous mode: the pitch shifter sits inside the loop and adds ~W/2 latency -> compensate
+                if (p.continuous && ! p.reverse) d -= ch.pitch.amt.y * pitchLatency;
                 if (p.target == 0) d += m * timeModSamples;
 
                 // ---- read (forward / reverse with crossfade on switch)
@@ -298,10 +377,10 @@ public:
 
                 float s = ch.pitch.process (y, ratio);
                 s = ch.fshift.process (s);
-                const float processed = ch.toneA.process (s);
+                const float processed = ch.cutA.process (ch.toneA.process (s));   // TONE -> LO CUT -> HI CUT (wet only)
 
                 // continuous = shifter inside the loop, once = repeats shifted only once
-                const float loopSrc = p.continuous ? processed : ch.toneB.process (y);
+                const float loopSrc = p.continuous ? processed : ch.cutB.process (ch.toneB.process (y));
                 fbOut[c] = ch.dc.process (loopSrc * fb);
 
                 float lvl = 1.0f;
@@ -310,12 +389,12 @@ public:
                     const float u = (p.wave >= 7) ? m / std::max (p.modDepth, 1.0e-4f) : 0.5f + 0.5f * m / std::max (p.modDepth, 1.0e-4f);
                     lvl = 1.0f - p.modDepth * (1.0f - clampf (u, 0.0f, 1.0f));
                 }
-                wet[c] = processed * lvl;
+                wet[c] = loopSat (processed * lvl);   // transparent below 0.8 FS, soft ceiling 1.2 (chaos settings)
             }
 
             // ---- routing / write
             float wL, wR;
-            switch (p.routing)
+            switch (routing)
             {
                 case 1:  wL = inM * gate + fbOut[1]; wR = fbOut[0];                 break; // ping-pong
                 case 2:  wL = inM * gate + fbOut[0]; wR = wet[0] + fbOut[1];        break; // series
@@ -327,17 +406,21 @@ public:
             // ---- output (mix law: 50% = full dry + full wet; bypass keeps trails)
             const float dryG = std::min (1.0f, 2.0f * (1.0f - mix)) * gate + byp;
             const float wetG = std::min (1.0f, 2.0f * mix);
-            L[i] = (inL * dryG + wet[0] * wetG) * og;
-            R[i] = (inR * dryG + wet[1] * wetG) * og;
+            float oL = (inL * dryG + wet[0] * wetG) * og;
+            float oR = (inR * dryG + wet[1] * wetG) * og;
+            if (mono > 0.0f) { const float om = 0.5f * (oL + oR); oL += mono * (om - oL); oR += mono * (om - oR); }
+            L[i] = oL;
+            R[i] = oR;
         }
     }
 
     float getMaxDelayMs() const { return 3200.0f; }
+    float pitchLatencySamples() const { return chans[0].pitch.W * 0.5f; }   // mean grain delay of the pitch shifter
 
 private:
     struct Chan
     {
-        Ring ring; PitchShifter pitch; FreqShifter fshift; Tone toneA, toneB; DCBlock dc;
+        Ring ring; PitchShifter pitch; FreqShifter fshift; Tone toneA, toneB; CutFilters cutA, cutB; DCBlock dc;
         OnePole time, modSmooth;
         float revPhase = 0, fb = 0;
         float rndPrev = 0, rndNext = 0, lastPh = 0;
@@ -345,7 +428,7 @@ private:
 
     float timeSamples (const Params& p, int c) const
     {
-        float ms = p.timeMs + (c == 1 ? p.offsetMs : 0.0f);
+        float ms = p.timeMs + (c == 1 && ! p.mono ? p.offsetMs : 0.0f);
         if (p.routing == 1 && c == 1) ms = p.timeMs;  // ping-pong: equal times
         return clampf (ms * 0.001f * (float) sr, 3.0f, maxDelay - 0.05f * (float) sr);
     }
@@ -362,12 +445,12 @@ private:
 
     inline float rnd() { seed = seed * 1664525u + 1013904223u; return (float) (seed >> 8) * (2.0f / 16777216.0f) - 1.0f; }
 
-    inline float modValue (Chan& ch, int c, const Params& p)
+    inline float modValue (Chan& ch, int c, const Params& p, float modPhase)
     {
         if (p.wave == 7) return clampf (env * 4.0f, 0.0f, 1.0f);
         if (p.wave == 8) return 1.0f - clampf (env * 4.0f, 0.0f, 1.0f);
 
-        float ph = lfoPhase + (c == 1 ? p.modPhase * 0.5f : 0.0f);
+        float ph = lfoPhase + (c == 1 ? modPhase * 0.5f : 0.0f);
         if (ph >= 1.0f) ph -= 1.0f;
         const bool wrapped = ph < ch.lastPh; ch.lastPh = ph;
 
@@ -388,8 +471,9 @@ private:
     double sr = 48000.0;
     float maxDelay = 1.0f;
     Chan chans[2];
-    OnePole fbS, mixS, outS, bypS, dirS;
+    OnePole fbS, mixS, outS, bypS, dirS, monoS, loS, hiS;
     float lfoPhase = 0, env = 0, envAtt = 0, envRel = 0;
+    float lastLo = -1.0f, lastHi = -1.0f;
     uint32_t seed = 22222u;
     bool firstBlock = true;
 };
