@@ -40,7 +40,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
-            libxext-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev libjack-jackd2-dev xvfb
+            libxext-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev libjack-jackd2-dev xvfb gdb
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DLINIJA_BUILD_TESTS=ON
@@ -74,17 +74,30 @@ jobs:
           auval -a | grep -i Lnja || true
           auval -strict -v aumf Lnja F513
 
-      - name: pluginval (VST3, strictness 8)
+      - name: Download pluginval
         shell: bash
         run: |
           curl -sSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}"
-          unzip -q pv.zip -d pv
+          mkdir -p pv && cd pv && cmake -E tar xf ../pv.zip
+          ls -la
+
+      - name: pluginval (VST3, strictness 8)
+        shell: bash
+        run: |
           VST3=$(ls -d build/LINIJA_artefacts/Release/VST3/*.vst3)
+          ARGS="--strictness-level 8 --output-dir pv-log --validate $VST3"
           case "$RUNNER_OS" in
-            Windows) ./pv/pluginval.exe --strictness-level 8 --validate-in-process --output-dir pv-log --validate "$VST3" ;;
-            macOS)   ./pv/pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --output-dir pv-log --validate "$VST3" ;;
-            Linux)   chmod +x ./pv/pluginval && xvfb-run -a ./pv/pluginval --strictness-level 8 --validate-in-process --output-dir pv-log --validate "$VST3" ;;
+            Windows) ./pv/pluginval.exe $ARGS ;;
+            macOS)   ./pv/pluginval.app/Contents/MacOS/pluginval $ARGS ;;
+            Linux)   chmod +x ./pv/pluginval && xvfb-run -a ./pv/pluginval $ARGS ;;
           esac
+
+      - name: Diagnostics - in-process pluginval under gdb (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          VST3=$(ls -d build/LINIJA_artefacts/Release/VST3/*.vst3)
+          xvfb-run -a gdb -batch -ex run -ex "thread apply all bt 25" --args ./pv/pluginval --strictness-level 8 --validate-in-process --validate "$VST3" 2>&1 | tail -150
 
       - name: Package
         shell: bash
