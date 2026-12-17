@@ -11,7 +11,7 @@ Projekat je pregledan u cjelini (DSP, parametri, preseti, MIDI, GUI, build). Zat
 - novi GUI od brušenog aluminijuma, 1100×760
 
 DSP je **mjeren**, a ne pretpostavljen. Audit je otkrio i ispravio 3 stvarna audio problema i 5 grešaka u kodu/GUI-ju (poglavlje 4).
-Svi automatski testovi prolaze: DSP audit 56/56 i integracioni testovi 108/108. Valgrind ne prijavljuje nijednu memorijsku grešku ni curenje.
+Svi automatski testovi prolaze: DSP audit 56/56 i integracioni testovi 109/109. Valgrind ne prijavljuje nijednu memorijsku grešku ni curenje.
 Ono što se ovdje nije moglo testirati (stvarni DAW-ovi, Windows/macOS hardver) jasno je označeno kao **NOT TESTED** (poglavlje 7).
 
 ## 2. Izmijenjeni i dodati fajlovi
@@ -52,6 +52,7 @@ Ono što se ovdje nije moglo testirati (stvarni DAW-ovi, Windows/macOS hardver) 
 | 6 | Logo se crtao sa 13–25 % jačine | `drawImage` koristi alfa vrijednost zadnje postavljene boje | `g.setOpacity(1)` prije crtanja |
 | 7 | CC OUT je kontroleru vraćao staru vrijednost (skakanje motor fadera) | povratno slanje prije nego što je parametar primio novu vrijednost | nema echo-a; promjena iz GUI-ja i dalje šalje CC |
 | 8 | MONO: L i R se razlikuju za 7e-6 | prelaz nije bio dovršen do kraja | \|L−R\| = **7e-9** |
+| 9 | SYNC, MIDI PITCH, MIDI THRU i CC OUT se nisu tačno vraćali iz stanja (otkrio pluginval na CI) | `AudioParameterBool` prijavljuje hostu "sirovu" vrijednost (npr. 0.42), a snima samo 0/1 | prekidači uvijek prijavljuju 0 ili 1; dodat test koji radi isto što i pluginval |
 
 ### Tekst koji se pojavljuje iznad knobova
 Problem nije reprodukovan u testovima ni u ovoj verziji ni u prethodnoj. Ipak, uklonjeni su svi mogući izvori:
@@ -103,12 +104,13 @@ Dokaz (integracioni test 9):
 | CPU, sve faze aktivne, buffer 16–4096 | 0.7 % (44.1 kHz) … 3.3 % (192 kHz) jednog jezgra |
 | 10 min rada (signal + duga tišina) | stabilno, CPU ne raste (nema denormala) |
 
-**Integracioni test (`tests/integration.cpp`), pravi processor i editor: 108/108 PASS**
+**Integracioni test (`tests/integration.cpp`), pravi processor i editor: 109/109 PASS**
 - Real-time: 0 alokacija u `processBlock` (2000 blokova, MIDI in/out, sync, promjena tempa).
 - Svaki od 24 audio parametra mjerljivo mijenja izlaz; nema nepovezanih kontrola. MIDI PITCH note-on postavlja PITCH.
 - Rasporedi kanala 1→1, 1→2, 2→2 rade; 2→1 je odbijen. Sample rate 44.1–192 kHz × buffer 1/32/64/333/512/1024/4096.
 - SYNC: 9 podjela × 2 tempa, tačno na ±0.06 ms. Promjena tempa 120→140 i stop/start bez klika. SYNC OFF koristi ručni TIME.
 - MIDI: learn, zamjena, uklanjanje, CC za prekidač, TAP; CC OUT feedback, Program Change in/out, THRU on/off; mapiranje preživi sesiju.
+- Stanje: nasumične vrijednosti svih parametara se tačno vraćaju (isti test kao pluginval "Plugin state restoration").
 - Preseti:
   - 20 fabričkih se učitava potpuno, sa filterima, MONO, SYNC i SHIFT MODE.
   - Fabrički su zaštićeni.

@@ -302,6 +302,20 @@ int main()
         p->clearMapping (stereo);
         check (p->getCCFor (stereo) < 0, "remove assignment");
 
+        // pluginval "Plugin state restoration": random normalised values (also between bool steps) must come back exactly
+        {
+            Random rng (99);
+            auto params = p->getParameters();
+            for (auto* prm : params) prm->setValueNotifyingHost (rng.nextFloat());
+            std::vector<float> saved; for (auto* prm : params) saved.push_back (prm->getValue());
+            MemoryBlock st; p->getStateInformation (st);
+            for (auto* prm : params) prm->setValueNotifyingHost (rng.nextFloat());
+            p->setStateInformation (st.getData(), (int) st.getSize());
+            int wrong = 0; String which;
+            for (size_t i = 0; i < params.size(); ++i) if (std::abs (params[(int) i]->getValue() - saved[i]) > 0.1f) { ++wrong; which << params[(int) i]->getName (20) << " "; }
+            check (wrong == 0, "state restore is exact for all parameters (pluginval check)", which);
+        }
+
         MemoryBlock state; p->getStateInformation (state);
         auto q = fresh(); q->setStateInformation (state.getData(), (int) state.getSize());
         check (q->getCCFor (locut) == 22 && q->getCCFor (LinijaProcessor::kTapTarget) == 64, "MIDI map survives save/restore of the DAW session");

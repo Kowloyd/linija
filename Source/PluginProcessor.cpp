@@ -53,6 +53,14 @@ namespace
 }
 
 //==============================================================================
+// A switch parameter that always reports a canonical 0 or 1 to the host. (juce::AudioParameterBool keeps the raw
+// value it was given, e.g. 0.42, but saves only 0/1 in the state - hosts/pluginval then see a value that cannot be restored.)
+struct SwitchParameter : juce::AudioParameterBool
+{
+    using juce::AudioParameterBool::AudioParameterBool;
+    float getValue() const override { return get() ? 1.0f : 0.0f; }
+};
+
 juce::AudioProcessorValueTreeState::ParameterLayout LinijaProcessor::createLayout()
 {
     using namespace juce;
@@ -68,7 +76,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LinijaProcessor::createLayou
     { ps.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, items, def)); };
     auto bl = [&] (const char* id, const char* name, bool def)
     {
-        ps.push_back (std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def,
+        ps.push_back (std::make_unique<SwitchParameter> (ParameterID { id, 1 }, name, def,
                        AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool v, int) { return v ? String ("ON") : String ("OFF"); })));
     };
 
@@ -622,6 +630,13 @@ void LinijaProcessor::setStateInformation (const void* data, int size)
     const auto snapText = state.getProperty ("presetSnapshot").toString();
     state.removeProperty ("presetSnapshot", nullptr);
     apvts.replaceState (state);   // parameters exactly as saved in the session (also when they differ from the preset)
+
+    // replaceState() skips a parameter whose *denormalised* value already matches (e.g. a bool sitting at 0.42 reads as
+    // "off"), which leaves a non-canonical value behind. Set every parameter explicitly so the restore is exact.
+    for (const auto& child : state)
+        if (child.hasType ("PARAM"))
+            if (auto* rp = apvts.getParameter (child.getProperty ("id").toString()))
+                rp->setValueNotifyingHost (rp->convertTo0to1 ((float) child.getProperty ("value")));
     takeSnapshot();
     juce::StringArray snap; snap.addTokens (snapText, ",", {});
     if (snap.size() == ids::numParams)

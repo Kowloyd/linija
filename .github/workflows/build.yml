@@ -93,7 +93,7 @@ jobs:
           esac
 
       - name: Diagnostics - in-process pluginval under gdb (Linux)
-        if: runner.os == 'Linux'
+        if: always() && runner.os == 'Linux'
         continue-on-error: true
         run: |
           VST3=$(ls -d build/LINIJA_artefacts/Release/VST3/*.vst3)
